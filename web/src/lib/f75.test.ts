@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildFrame, extractData, readConfigRegion, writeConfigRegion, readRegion, isFeatureTransport } from "./f75";
+import { buildFrame, extractData, readConfigRegion, writeConfigRegion, readRegion, isFeatureTransport, readConfigRegionStrict, hasConfigTrailer, writeColorTable } from "./f75";
 import { FEATURE_REPORT_ID, CMD_READ_REGION, CMD_WRITE_REGION, CFG_LEN } from "./f75";
 import { WIRED_PID, WIRELESS_PID } from "./protocol";
+import { FakeWiredDevice, asHid } from "../test/fake-hid";
 
 class FakeDevice {
   opened = true;
@@ -92,5 +93,51 @@ describe("isFeatureTransport", () => {
   it("routes the wired F75 to feature reports and the dongle to output 0x13", () => {
     expect(isFeatureTransport(WIRED_PID)).toBe(true);
     expect(isFeatureTransport(WIRELESS_PID)).toBe(false);
+  });
+});
+describe("readConfigRegionStrict (regression: RMW wrote back unvalidated reads)", () => {
+  it("returns a region that carries the 5A A5 trailer", async () => {
+    const d = new FakeWiredDevice();
+    d.region[5] = 0x42;
+    const r = await readConfigRegionStrict(asHid(d), log);
+    expect(r[5]).toBe(0x42);
+    expect(hasConfigTrailer(r)).toBe(true);
+  });
+
+  it("retries a trailer-less read and then throws instead of returning it", async () => {
+    const d = new FakeWiredDevice();
+    d.region = new Uint8Array(128);
+    await expect(readConfigRegionStrict(asHid(d), log, 2)).rejects.toThrow(/5A A5/);
+    expect(d.events.filter(e => e === "SET:84")).toHaveLength(2);
+    expect(d.regionWrites).toHaveLength(0);
+  });
+});
+
+describe("region write length guards", () => {
+  it("refuses a config region that is not 128 bytes (a short one would zero the rest)", async () => {
+    const d = new FakeDevice() as unknown as FakeHID;
+    await expect(writeConfigRegion(d, new Uint8Array(10), log)).rejects.toThrow(/128 bytes/);
+    expect(d.sent).toHaveLength(0);
+  });
+  it("refuses a color table that is not 512 bytes", async () => {
+    const d = new FakeDevice() as unknown as FakeHID;
+    await expect(writeColorTable(d, new Uint8Array(128), log)).rejects.toThrow(/512 bytes/);
+    expect(d.sent).toHaveLength(0);
+  });
+});
+
+describe("readRegion DataView handling", () => {
+  it("reads the view's own window, not the whole underlying buffer", async () => {
+    const backing = new Uint8Array(16 + 520);
+    backing.fill(0xee, 0, 16); // junk before the report
+    backing[16] = 0x06; backing[16 + 8] = 0x11;
+    const d = {
+      opened: true,
+      async sendFeatureReport() {},
+      async receiveFeatureReport() { return new DataView(backing.buffer, 16, 520); },
+    } as unknown as HIDDevice;
+    const out = await readRegion(d, CMD_READ_REGION, [0, 0, 1, 0], CFG_LEN, log);
+    expect(out![0]).toBe(0x06);
+    expect(out![8]).toBe(0x11);
   });
 });

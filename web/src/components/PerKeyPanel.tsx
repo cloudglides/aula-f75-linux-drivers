@@ -1,14 +1,17 @@
 'use client';
-import { useState, useMemo, useCallback } from 'react';
-import { KB_ROWS, hexToRgb, rgbToHex, type KeyEntry } from '@/lib/protocol';
+import { useState, useCallback } from 'react';
+import { KB_ROWS, hexToRgb, rgbToHex } from '@/lib/protocol';
+import { wiredOnlyReason, type ConnectionKind } from '@/lib/connection';
 
 interface PerKeyPanelProps {
-    onApply: (keyColors: Record<number, [number, number, number]>) => Promise<void>;
+    onApply: (keyColors: Record<number, [number, number, number]>) => Promise<boolean>;
+    connection: ConnectionKind;
 }
 
 const UNIT = 37; // px per unit width
 
-export function PerKeyPanel({ onApply }: PerKeyPanelProps) {
+export function PerKeyPanel({ onApply, connection }: PerKeyPanelProps) {
+    const unavailable = wiredOnlyReason(connection);
     const [keyColors, setKeyColors] = useState<Record<number, [number, number, number]>>({});
     const [selectedKeys, setSelectedKeys] = useState<Set<number>>(new Set());
     const [paintColor, setPaintColor] = useState('#ff0000');
@@ -88,8 +91,8 @@ export function PerKeyPanel({ onApply }: PerKeyPanelProps) {
                 </button>
                 <button
                     onClick={handleApply}
-                    disabled={applying || Object.keys(keyColors).length === 0}
-                    title={Object.keys(keyColors).length === 0 ? 'Paint at least one key first' : undefined}
+                    disabled={applying || Object.keys(keyColors).length === 0 || unavailable !== null}
+                    title={unavailable ?? (Object.keys(keyColors).length === 0 ? 'Paint at least one key first' : undefined)}
                     className="ml-auto px-4 py-1.5 text-xs font-semibold rounded-md bg-zinc-100 text-zinc-900 hover:bg-white
                      disabled:opacity-40 disabled:cursor-default transition-colors"
                 >
@@ -98,6 +101,7 @@ export function PerKeyPanel({ onApply }: PerKeyPanelProps) {
             </div>
             <p className="text-[0.7rem] text-zinc-600 -mt-2">
                 Click a key to paint it. Shift-click to select several, then use Paint Selected.
+                {unavailable && <> {unavailable}</>}
             </p>
 
             {/* Keyboard */}

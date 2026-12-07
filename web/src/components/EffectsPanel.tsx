@@ -2,12 +2,14 @@
 import { useState } from 'react';
 import { EFFECTS, hexToRgb } from '@/lib/protocol';
 import type { EffectOptions } from '@/lib/webhid';
+import { wiredOnlyReason, type ConnectionKind } from '@/lib/connection';
 
 interface EffectsPanelProps {
-    onApply: (effectNum: number, opts: EffectOptions) => Promise<void>;
+    onApply: (effectNum: number, opts: EffectOptions) => Promise<boolean>;
+    connection: ConnectionKind;
 }
 
-export function EffectsPanel({ onApply }: EffectsPanelProps) {
+export function EffectsPanel({ onApply, connection }: EffectsPanelProps) {
     const [activeEffect, setActiveEffect] = useState<number | null>(null);
     const [color, setColor] = useState('#ff0000');
     const [colorful, setColorful] = useState(false);
@@ -17,6 +19,7 @@ export function EffectsPanel({ onApply }: EffectsPanelProps) {
 
     const hasColor = activeEffect !== null ? EFFECTS[activeEffect].color : false;
     const hasSpeed = activeEffect !== null ? EFFECTS[activeEffect].speed : false;
+    const unavailable = wiredOnlyReason(connection);
 
     const handleApply = async () => {
         if (activeEffect === null) return;
@@ -83,6 +86,7 @@ export function EffectsPanel({ onApply }: EffectsPanelProps) {
                     </div>
                     <p className="text-xs text-zinc-600">
                         {!hasColor ? 'This effect only supports colorful mode.' : (colorful ? 'Mode: Colorful (rainbow)' : `Custom: ${color}`)}
+                        {hasColor && !colorful && connection === 'wired' && ' — over USB the RGB value itself isn\'t sent yet (no known wired color offset).'}
                     </p>
                 </div>
 
@@ -112,14 +116,16 @@ export function EffectsPanel({ onApply }: EffectsPanelProps) {
                 </div>
 
                 {/* Apply */}
-                <div className="flex items-end">
+                <div className="flex flex-col justify-end gap-1.5">
                     <button
                         onClick={handleApply}
-                        disabled={activeEffect === null || applying}
+                        disabled={activeEffect === null || applying || unavailable !== null}
+                        title={unavailable ?? undefined}
                         className="w-full py-2.5 rounded-lg font-semibold text-sm transition-all duration-200 bg-violet-600 text-white hover:bg-violet-500 shadow-lg shadow-violet-600/20 disabled:opacity-40 disabled:cursor-default disabled:shadow-none"
                     >
                         {applying ? 'Applying...' : 'Apply Effect'}
                     </button>
+                    {unavailable && <p className="text-xs text-zinc-500">{unavailable}</p>}
                 </div>
             </div>
         </div>

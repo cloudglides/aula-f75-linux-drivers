@@ -2,17 +2,20 @@
 
 import { useState } from 'react';
 import { connectionLabel } from '@/lib/deviceinfo';
+import { wiredOnlyReason, type ConnectionKind } from '@/lib/connection';
 
-export function DeviceInfoCard({ device, onReadConfig }: {
+export function DeviceInfoCard({ device, connection, onReadConfig }: {
     device: HIDDevice | null;
-    onReadConfig: () => Promise<number>;
+    connection: ConnectionKind;
+    onReadConfig: () => Promise<string | null>;
 }) {
-    const [frames, setFrames] = useState<number | null>(null);
+    const [result, setResult] = useState<string | null>(null);
     const [reading, setReading] = useState(false);
+    const unavailable = wiredOnlyReason(connection);
 
     const read = async () => {
         setReading(true);
-        try { setFrames(await onReadConfig()); }
+        try { setResult((await onReadConfig()) ?? 'Config read failed — see the error above'); }
         finally { setReading(false); }
     };
 
@@ -26,11 +29,13 @@ export function DeviceInfoCard({ device, onReadConfig }: {
             </dl>
             <button
                 onClick={read}
-                disabled={!device || reading}
+                disabled={reading || unavailable !== null}
+                title={unavailable ?? undefined}
                 className="w-full py-2 rounded-lg text-sm font-medium transition-all duration-200 bg-violet-600/20 border border-violet-500/40 text-violet-300 hover:bg-violet-600/30 disabled:opacity-40 disabled:cursor-default"
             >
-                {reading ? 'Reading…' : frames !== null ? `Config read: ${frames}/10 frames` : 'Read config frames'}
+                {reading ? 'Reading…' : result ?? 'Read config'}
             </button>
+            {unavailable && connection !== 'none' && <p className="text-xs text-zinc-500">{unavailable}</p>}
         </div>
     );
 }

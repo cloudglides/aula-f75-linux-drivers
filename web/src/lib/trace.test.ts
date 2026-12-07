@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { buildTrace } from "./trace";
+import { describe, expect, it, vi } from "vitest";
+import { buildTrace, downloadTrace, TRACE_URL_TTL_MS } from "./trace";
 
 const base = {
   status: "Connected: Gaming Keyboard (258a:010c)",
@@ -50,5 +50,27 @@ describe("buildTrace", () => {
   it("works without a device and reports none", () => {
     const t = buildTrace({ ...base, connected: false, device: null });
     expect(t).toContain("device: (none)");
+  });
+});
+
+describe("downloadTrace (regression: blob URL revoked in the same tick as the click)", () => {
+  it("clicks a download link and revokes the URL only later", async () => {
+    const g = globalThis as unknown as { document?: unknown };
+    const prevDoc = g.document;
+    const clicks: string[] = [];
+    g.document = { createElement: () => ({ href: "", download: "", click() { clicks.push(this.download); } }) };
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+    const create = vi.spyOn(URL, "createObjectURL").mockImplementation(() => "blob:fake");
+    try {
+      downloadTrace("hello");
+      expect(clicks).toHaveLength(1);
+      expect(clicks[0]).toMatch(/^f75-trace-.*\.trace$/);
+      expect(revoke).not.toHaveBeenCalled();
+      expect(TRACE_URL_TTL_MS).toBeGreaterThan(0);
+    } finally {
+      revoke.mockRestore();
+      create.mockRestore();
+      g.document = prevDoc;
+    }
   });
 });

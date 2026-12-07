@@ -7,34 +7,20 @@ import {
   type F75Key, type Layer,
 } from "../lib/keybind";
 import { vkToOutput, type Output } from "../lib/vkmap";
+import { loadRemapBlobs, saveRemapBlobs, type LayerBlobs } from "../lib/remap-store";
+import { wiredOnlyReason, type ConnectionKind } from "../lib/connection";
 
-const LS_KEY = "aula-f75.remap";
-
-type Blobs = Record<number, Uint8Array>;
-
-function initialBlobs(): Blobs {
-  try {
-    const raw = localStorage.getItem(LS_KEY);
-    if (raw) {
-      const o = JSON.parse(raw) as Record<string, number[]>;
-      const pick = (l: Layer) =>
-        new Uint8Array(o[String(l)] ?? Array.from(defaultBlob(l, keymap.keys)));
-      return { [LAYER_BASE]: pick(LAYER_BASE), [LAYER_FN]: pick(LAYER_FN) };
-    }
-  } catch { /* corrupt seed -> defaults */ }
-  return {
-    [LAYER_BASE]: defaultBlob(LAYER_BASE, keymap.keys),
-    [LAYER_FN]: defaultBlob(LAYER_FN, keymap.keys),
-  };
-}
-
-export function RemapPanel({ onWriteKeybind }: {
-  onWriteKeybind: (layer: Layer, blob: Uint8Array) => Promise<void>;
+export function RemapPanel({ onWriteKeybind, connection }: {
+  onWriteKeybind: (layer: Layer, blob: Uint8Array) => Promise<boolean>;
+  connection: ConnectionKind;
 }) {
   const [layer, setLayer] = useState<Layer>(LAYER_BASE);
   const [sel, setSel] = useState<number | null>(null);
-  const [blobs, setBlobs] = useState<Blobs>(initialBlobs);
-  const [status, setStatus] = useState("");
+  const [blobs, setBlobs] = useState<LayerBlobs>(() => loadRemapBlobs());
+  // Result of the last action (apply / reset layer). Cleared whenever the
+  // selection, layer or a slot changes, so the selection summary shows again.
+  const [message, setMessage] = useState<string | null>(null);
+  const unavailable = wiredOnlyReason(connection);
 
   const byIndex = useMemo(() => {
     const m: Record<number, F75Key> = {};
@@ -43,37 +29,43 @@ export function RemapPanel({ onWriteKeybind }: {
   }, []);
 
   useEffect(() => {
-    const o: Record<string, number[]> = {};
-    o[String(LAYER_BASE)] = Array.from(blobs[LAYER_BASE]);
-    o[String(LAYER_FN)] = Array.from(blobs[LAYER_FN]);
-    localStorage.setItem(LS_KEY, JSON.stringify(o));
+    saveRemapBlobs(blobs);
   }, [blobs]);
 
-  useEffect(() => {
-    if (sel === null) return;
+  let selectionText = "";
+  if (sel !== null) {
     const slot = getSlot(blobs[layer], sel);
-    setStatus(`Selected ${byIndex[sel]?.label ?? sel}: ${slot.page === 0 ? "key" : "media"} 0x${slot.usage.toString(16).padStart(2, "0")}`);
-  }, [sel, layer, blobs, byIndex]);
+    selectionText = `Selected ${byIndex[sel]?.label ?? sel}: ${slot.page === 0 ? "key" : "media"} 0x${slot.usage.toString(16).padStart(2, "0")}`;
+  }
+  const status = message ?? selectionText;
+
+  function selectKey(index: number) {
+    setSel(index);
+    setMessage(null);
+  }
+
+  function selectLayer(l: Layer) {
+    setLayer(l);
+    setMessage(null);
+  }
 
   function pick(output: Output) {
     if (sel === null || keymap.keys.find((k) => k.index === sel)?.locked) return;
     const next = new Uint8Array(blobs[layer]);
     setSlot(next, sel, output);
     setBlobs((b) => ({ ...b, [layer]: next }));
+    setMessage(null);
   }
 
   async function apply() {
-    try {
-      await onWriteKeybind(layer, blobs[layer]);
-      setStatus(`Sent ${BLOB_SIZE}-byte ${layer === LAYER_BASE ? "Default" : "FN1"} layer`);
-    } catch (e) {
-      setStatus(`Error: ${e instanceof Error ? e.message : String(e)}`);
-    }
+    const name = layer === LAYER_BASE ? "Default" : "FN1";
+    const ok = await onWriteKeybind(layer, blobs[layer]);
+    setMessage(ok ? `Sent ${BLOB_SIZE}-byte ${name} layer` : `${name} layer was not sent — see the error above.`);
   }
 
   function resetLayer() {
     setBlobs((b) => ({ ...b, [layer]: defaultBlob(layer, keymap.keys) }));
-    setStatus(`${layer === LAYER_BASE ? "Default" : "FN1"} local default restored — press Apply`);
+    setMessage(`${layer === LAYER_BASE ? "Default" : "FN1"} local default restored — press Apply`);
   }
 
   function resetKey() {
@@ -83,6 +75,7 @@ export function RemapPanel({ onWriteKeybind }: {
     const next = new Uint8Array(blobs[layer]);
     setSlot(next, sel, defaultForKey(layer, k, vkToOutput));
     setBlobs((b) => ({ ...b, [layer]: next }));
+    setMessage(null);
   }
 
   const geo = keymap.keys.reduce(
@@ -104,13 +97,13 @@ export function RemapPanel({ onWriteKeybind }: {
       <div className="flex items-center gap-2">
         <label className="text-sm font-medium text-zinc-300">Layer</label>
         <button
-          onClick={() => setLayer(LAYER_BASE)}
+          onClick={() => selectLayer(LAYER_BASE)}
           className={layer === LAYER_BASE
             ? "px-3 py-1 text-sm rounded-md bg-violet-600/20 border border-violet-500/40 text-violet-300"
             : "px-3 py-1 text-sm rounded-md border border-zinc-700 text-zinc-400"}
         >Default</button>
         <button
-          onClick={() => setLayer(LAYER_FN)}
+          onClick={() => selectLayer(LAYER_FN)}
           className={layer === LAYER_FN
             ? "px-3 py-1 text-sm rounded-md bg-violet-600/20 border border-violet-500/40 text-violet-300"
             : "px-3 py-1 text-sm rounded-md border border-zinc-700 text-zinc-400"}
@@ -128,7 +121,7 @@ export function RemapPanel({ onWriteKeybind }: {
               fill={locked ? "#27272a" : selected ? "#7c3aed" : "#3f3f46"}
               stroke={locked ? "#333" : selected ? "#a78bfa" : "#52525b"}
               className={locked ? "" : "cursor-pointer"}
-              onClick={() => { if (!locked) setSel(k.index); }}
+              onClick={() => { if (!locked) selectKey(k.index); }}
             />
           );
         })}
@@ -148,9 +141,15 @@ export function RemapPanel({ onWriteKeybind }: {
             <button className="border border-zinc-700 text-xs px-1 py-1 rounded" onClick={resetKey}>Reset key</button>
           </div>
           <div className="flex gap-2">
-            <button onClick={apply} className="bg-violet-600 px-4 py-2 text-sm rounded-lg text-white">Apply {layer === LAYER_BASE ? "Default" : "FN1"} layer</button>
+            <button
+              onClick={apply}
+              disabled={unavailable !== null}
+              title={unavailable ?? undefined}
+              className="bg-violet-600 px-4 py-2 text-sm rounded-lg text-white disabled:opacity-40 disabled:cursor-not-allowed"
+            >Apply {layer === LAYER_BASE ? "Default" : "FN1"} layer</button>
             <button onClick={resetLayer} className="border border-zinc-700 px-4 py-2 text-sm rounded-lg text-zinc-300">Reset layer</button>
           </div>
+          {unavailable && <p className="text-xs text-zinc-500">{unavailable} Edits are still kept locally.</p>}
         </div>
       )}
       <p className="text-xs text-zinc-500">{status}</p>

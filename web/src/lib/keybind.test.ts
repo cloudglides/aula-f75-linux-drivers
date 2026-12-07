@@ -80,3 +80,19 @@ describe("setSlot / getSlot", () => {
     setSlot(emptyBlob(LAYER_BASE), 12, { page: 0x00, usage: 0x04 });
   });
 });
+describe("slot bounds (regression: negative indexes landed in the header)", () => {
+  it("rejects negative and fractional slot indexes", () => {
+    const b = emptyBlob(LAYER_BASE);
+    expect(() => setSlot(b, -1, { page: 0x00, usage: 0x04 })).toThrow(BlobError);
+    expect(() => setSlot(b, -2, { page: 0x00, usage: 0x04 })).toThrow(BlobError);
+    expect(() => setSlot(b, 1.5, { page: 0x00, usage: 0x04 })).toThrow(BlobError);
+    expect(() => validateBlob(b)).not.toThrow();
+    expect(getSlot(b, -1)).toEqual({ page: 0x00, usage: 0x00 });
+  });
+  it("accepts 0..126 and rejects 127 (would overlap the trailer)", () => {
+    const b = emptyBlob(LAYER_BASE);
+    setSlot(b, 126, { page: 0x00, usage: 0x04 });
+    expect(() => setSlot(b, 127, { page: 0x00, usage: 0x04 })).toThrow(BlobError);
+    expect(() => validateBlob(b)).not.toThrow();
+  });
+});

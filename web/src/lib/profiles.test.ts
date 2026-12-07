@@ -1,15 +1,10 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { installStorage } from "../test/fake-hid";
 import { deleteProfile, listProfiles, loadProfile, profileFromBase64, profileToBase64, saveProfile, withLighting, type Profile } from "./profiles";
 
-class Store {
-  m = new Map<string, string>();
-  getItem(k: string) { return this.m.get(k) ?? null; }
-  setItem(k: string, v: string) { this.m.set(k, v); }
-  removeItem(k: string) { this.m.delete(k); }
-}
-beforeEach(() => {
-  (globalThis as any).localStorage = new Store();
-});
+let restoreStorage: () => void;
+beforeEach(() => { restoreStorage = installStorage(); });
+afterEach(() => restoreStorage());
 
 function mk(name: string): Profile {
   return {
@@ -85,5 +80,29 @@ describe("profiles", () => {
     let region: Uint8Array | null = null;
     expect(() => { if (p?.lighting) region = Uint8Array.from(p.lighting); }).not.toThrow();
     expect(region).toBeNull();
+  });
+});
+describe("profiles robustness", () => {
+  it("one malformed stored entry does not hide the others", () => {
+    saveProfile(mk("good"));
+    const arr = JSON.parse(localStorage.getItem("aula-f75.profiles")!);
+    arr.push({ id: "broken", name: "broken" }, null, 42);
+    localStorage.setItem("aula-f75.profiles", JSON.stringify(arr));
+    expect(listProfiles().map((p) => p.id)).toContain("good");
+  });
+  it("import rejects layers that are not 520 bytes", () => {
+    const p = mk("short"); p.layers.base = new Uint8Array(10);
+    expect(() => profileFromBase64(profileToBase64(p))).toThrow(/520 bytes/);
+  });
+  it("import rejects something that is not an exported profile", () => {
+    expect(() => profileFromBase64(btoa(btoa(JSON.stringify({ hello: 1 }))))).toThrow(/not an exported profile/);
+  });
+  it("export handles large / non-ASCII profiles (no spread into String.fromCharCode)", () => {
+    const p = mk("ünïcødé ⌨");
+    p.colors = Object.fromEntries(Array.from({ length: 128 }, (_, i) => [i, [i, i, i]])) as Profile["colors"];
+    p.layers.fn[100] = 7;
+    const q = profileFromBase64(profileToBase64(p));
+    expect(q.name).toBe("ünïcødé ⌨");
+    expect(q.layers.fn[100]).toBe(7);
   });
 });
