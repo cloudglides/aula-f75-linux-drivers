@@ -3,23 +3,42 @@ import { useState } from 'react';
 import { DeviceInfoCard } from './DeviceInfoCard';
 import { ProfilesCard } from './ProfilesCard';
 import type { Layer } from '@/lib/keybind';
+import { calibratedOffsets } from '@/lib/f75-layout';
+import { wiredOnlyReason, type ConnectionKind } from '@/lib/connection';
 
 interface SettingsPanelProps {
     device: HIDDevice | null;
-    log?: (msg: string) => void;
-    onSetSleep: (minutes: number) => Promise<void>;
-    onSetDebounce: (level: number) => Promise<void>;
-    onFactoryReset: () => Promise<void>;
-    onReadConfig: () => Promise<number>;
-    onWriteKeybind: (layer: Layer, blob: Uint8Array) => Promise<void>;
+    connection: ConnectionKind;
+    onSetSleep: (minutes: number) => Promise<boolean>;
+    onSetDebounce: (level: number) => Promise<boolean>;
+    onFactoryReset: () => Promise<boolean>;
+    onReadConfig: () => Promise<string | null>;
+    onWriteKeybind: (layer: Layer, blob: Uint8Array) => Promise<boolean>;
+    onReadLighting: () => Promise<Uint8Array | null>;
+    onWriteLighting: (lighting: number[]) => Promise<boolean>;
 }
 
-export function SettingsPanel({ device, log, onSetSleep, onSetDebounce, onFactoryReset, onReadConfig, onWriteKeybind }: SettingsPanelProps) {
+// The wired config offsets for these two settings were never mapped on
+// hardware (the old fallbacks pointed into the per-effect table), so they
+// are only writable once a calibrated layout supplies them.
+const UNMAPPED = (what: string) =>
+    `Unavailable over USB: the config-region offset for the ${what} hasn't been mapped on this keyboard yet (a calibrated layout map would enable it).`;
+
+export function SettingsPanel({
+    device, connection, onSetSleep, onSetDebounce, onFactoryReset, onReadConfig, onWriteKeybind, onReadLighting, onWriteLighting,
+}: SettingsPanelProps) {
     const [sleepMinutes, setSleepMinutes] = useState(0);
     const [debounceLevel, setDebounceLevel] = useState(3);
     const [applyingSleep, setApplyingSleep] = useState(false);
     const [applyingDebounce, setApplyingDebounce] = useState(false);
     const [resetting, setResetting] = useState(false);
+    // Read once per mount: the panel remounts whenever the tab is reopened,
+    // e.g. after calibrating on the Macros tab.
+    const [offsets] = useState(() => calibratedOffsets());
+
+    const linkReason = wiredOnlyReason(connection);
+    const sleepReason = linkReason ?? (offsets.sleep === null ? UNMAPPED('sleep timer') : null);
+    const debounceReason = linkReason ?? (offsets.debounce === null ? UNMAPPED('debounce time') : null);
 
     const handleSleep = async () => {
         setApplyingSleep(true);
@@ -34,7 +53,7 @@ export function SettingsPanel({ device, log, onSetSleep, onSetDebounce, onFactor
     };
 
     const handleReset = async () => {
-        if (!confirm('Factory reset all lighting settings? This cannot be undone.')) return;
+        if (!confirm('Reset every effect\'s brightness and speed to the factory values? This cannot be undone.')) return;
         setResetting(true);
         try { await onFactoryReset(); }
         finally { setResetting(false); }
@@ -63,11 +82,13 @@ export function SettingsPanel({ device, log, onSetSleep, onSetDebounce, onFactor
                 </div>
                 <button
                     onClick={handleSleep}
-                    disabled={applyingSleep}
+                    disabled={applyingSleep || sleepReason !== null}
+                    title={sleepReason ?? undefined}
                     className="w-full py-2 rounded-lg text-sm font-medium transition-all duration-200 bg-violet-600 text-white hover:bg-violet-500 shadow-md shadow-violet-600/20 disabled:opacity-40 disabled:cursor-default"
                 >
                     {applyingSleep ? 'Setting...' : 'Set Sleep Timer'}
                 </button>
+                {sleepReason && <p className="text-xs text-zinc-500">{sleepReason}</p>}
             </div>
 
             {/* Debounce Setting */}
@@ -87,28 +108,42 @@ export function SettingsPanel({ device, log, onSetSleep, onSetDebounce, onFactor
                 </select>
                 <button
                     onClick={handleDebounce}
-                    disabled={applyingDebounce}
+                    disabled={applyingDebounce || debounceReason !== null}
+                    title={debounceReason ?? undefined}
                     className="w-full py-2 rounded-lg text-sm font-medium transition-all duration-200 bg-violet-600 text-white hover:bg-violet-500 shadow-md shadow-violet-600/20 disabled:opacity-40 disabled:cursor-default"
                 >
                     {applyingDebounce ? 'Setting...' : 'Set Debounce'}
                 </button>
+                {debounceReason && <p className="text-xs text-zinc-500">{debounceReason}</p>}
             </div>
 
             {/* Factory Reset */}
             <div className="bg-zinc-900/60 border border-zinc-800 rounded-xl p-5 backdrop-blur-sm space-y-3 sm:col-span-2">
                 <h3 className="text-sm font-medium text-zinc-300">Factory Reset</h3>
-                <p className="text-xs text-zinc-600">Restore all default lighting settings</p>
+                <p className="text-xs text-zinc-600">Restore every effect&apos;s default brightness and speed (the keyboard&apos;s own full reset is Fn+Esc held ~5 s)</p>
                 <button
                     onClick={handleReset}
-                    disabled={resetting}
+                    disabled={resetting || linkReason !== null}
+                    title={linkReason ?? undefined}
                     className="w-full py-2 rounded-lg text-sm font-medium transition-all duration-200 bg-red-600/20 border border-red-500/40 text-red-400 hover:bg-red-600/30 hover:border-red-500/60 disabled:opacity-40 disabled:cursor-default"
                 >
                     {resetting ? 'Resetting...' : 'Factory Reset'}
                 </button>
+                {linkReason && <p className="text-xs text-zinc-500">{linkReason}</p>}
             </div>
 
-            <DeviceInfoCard device={device} onReadConfig={onReadConfig} />
-            <ProfilesCard device={device} log={log ?? ((msg) => console.log(msg))} onWriteKeybind={onWriteKeybind} />
+            <DeviceInfoCard key={deviceKey(device)} device={device} connection={connection} onReadConfig={onReadConfig} />
+            <ProfilesCard
+                connection={connection}
+                onWriteKeybind={onWriteKeybind}
+                onReadLighting={onReadLighting}
+                onWriteLighting={onWriteLighting}
+            />
         </div>
     );
+}
+
+/** Remount per-device cards when the device changes so no reading outlives it. */
+function deviceKey(device: HIDDevice | null): string {
+    return device ? `${device.vendorId}:${device.productId}:${device.productName}` : 'none';
 }

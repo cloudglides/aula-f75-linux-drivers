@@ -69,6 +69,8 @@ export function buildTrace({ status, connected, logs, device, env }: TraceInput)
   return lines.join("\n") + "\n";
 }
 
+export const TRACE_URL_TTL_MS = 10_000;
+
 export function downloadTrace(content: string) {
   const stamp = new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19);
   const blob = new Blob([content], { type: "text/plain;charset=utf-8" });
@@ -77,5 +79,7 @@ export function downloadTrace(content: string) {
   a.href = url;
   a.download = `f75-trace-${stamp}.trace`;
   a.click();
-  URL.revokeObjectURL(url);
+  // Revoking in the same tick can cancel the download before the browser has
+  // read the blob; give it time first.
+  setTimeout(() => URL.revokeObjectURL(url), TRACE_URL_TTL_MS);
 }

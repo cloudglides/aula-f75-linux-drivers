@@ -3,7 +3,7 @@
 interface ConnectionBarProps {
     connected: boolean;
     status: string;
-    onConnect: (vendorFilter: boolean) => void;
+    onConnect: (vendorFilter: boolean) => Promise<void>;
 }
 
 export function ConnectionBar({ connected, status, onConnect }: ConnectionBarProps) {
@@ -23,14 +23,15 @@ export function ConnectionBar({ connected, status, onConnect }: ConnectionBarPro
                 </button>
                 <button
                     onClick={() => onConnect(false)}
-                    className="px-3 py-2 rounded-lg text-xs text-zinc-500 hover:text-zinc-300 hover:bg-zinc-900 transition-colors"
-                    title="Show every HID device instead of filtering for the F75"
+                    disabled={connected}
+                    className="px-3 py-2 rounded-lg text-xs text-zinc-500 hover:text-zinc-300 hover:bg-zinc-900 transition-colors disabled:opacity-40 disabled:cursor-default disabled:hover:bg-transparent"
+                    title={connected ? 'Disconnect first' : 'Show every HID device instead of filtering for the F75'}
                 >
                     other devices…
                 </button>
             </div>
             <p className="text-xs text-zinc-500 flex items-center gap-1.5">
-                <span className={`inline-block w-1.5 h-1.5 rounded-full ${connected ? 'bg-emerald-400' : status.startsWith('⚠') ? 'bg-amber-400' : 'bg-zinc-600'}`} />
+                <span className={`inline-block w-1.5 h-1.5 rounded-full ${status.startsWith('⚠') ? 'bg-amber-400' : connected ? 'bg-emerald-400' : 'bg-zinc-600'}`} />
                 {status}
             </p>
         </div>

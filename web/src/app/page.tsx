@@ -45,6 +45,13 @@ export default function Home() {
         onConnect={kb.connect}
       />
 
+      {kb.error && (
+        <div role="alert" className="w-full max-w-[920px] -mt-2 mb-4 flex items-start justify-between gap-3 rounded-lg border border-red-500/40 bg-red-600/10 px-3 py-2 text-xs text-red-300">
+          <span>{kb.error}</span>
+          <button onClick={kb.clearError} className="shrink-0 text-red-400 hover:text-red-200" aria-label="Dismiss error">✕</button>
+        </div>
+      )}
+
       {/* Tab bar */}
       <nav className="w-full max-w-[920px] flex gap-1 mb-5 bg-zinc-900 rounded-lg p-1 border border-zinc-800" aria-label="Sections">
         {tabs.map(t => (
@@ -65,8 +72,8 @@ export default function Home() {
 
       {/* Panel content */}
       <div className="w-full max-w-[920px] mb-6">
-        {tab === 'effects' && <EffectsPanel onApply={kb.doSetEffect} />}
-        {tab === 'perkey' && <PerKeyPanel onApply={kb.doApplyPerKey} />}
+        {tab === 'effects' && <EffectsPanel onApply={kb.doSetEffect} connection={kb.connection} />}
+        {tab === 'perkey' && <PerKeyPanel onApply={kb.doApplyPerKey} connection={kb.connection} />}
         {tab === 'animations' && (
           <AnimationsPanel
             key={kb.device?.opened ? `${kb.device.vendorId}:${kb.device.productId}:${kb.device.productName}` : 'disconnected'}
@@ -80,15 +87,18 @@ export default function Home() {
             onSetDebounce={kb.doSetDebounce}
             onFactoryReset={kb.doFactoryReset}
             device={kb.device}
+            connection={kb.connection}
             onReadConfig={kb.doReadConfig}
             onWriteKeybind={kb.doWriteKeybind}
-            log={kb.log}
+            onReadLighting={kb.doReadLighting}
+            onWriteLighting={kb.doWriteLighting}
           />
         )}
-        {tab === 'remap' && <RemapPanel onWriteKeybind={kb.doWriteKeybind} />}
+        {tab === 'remap' && <RemapPanel onWriteKeybind={kb.doWriteKeybind} connection={kb.connection} />}
         {tab === 'macros' && (
             <MacrosPanel
                 device={kb.device}
+                connection={kb.connection}
                 log={kb.log}
                 onDumpConfig={kb.doDumpConfig}
                 onDumpColors={kb.doDumpColors}

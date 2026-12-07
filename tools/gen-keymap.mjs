@@ -7,7 +7,9 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
-const INI = join(ROOT, "assets/oem/Dev/kb/1/KB.ini");
+// The OEM file is not distributed here: pass the path to your own extracted copy,
+// or drop it at the default location (git-ignored). See assets/oem/PROVENANCE.md.
+const INI = process.argv[2] ?? join(ROOT, "assets/oem/Dev/kb/1/KB.ini");
 const OUT = join(ROOT, "web/src/data/f75-keymap.json");
 
 const LOCKED_INDICES = [12, 18, 24, 30, 36, 42, 48, 54, 60, 66, 72, 78];

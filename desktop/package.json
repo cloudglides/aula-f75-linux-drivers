@@ -1,0 +1,35 @@
+{
+  "name": "aula-f75-desktop",
+  "productName": "AULA F75 Controller",
+  "desktopName": "aula-f75-controller.desktop",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Linux desktop shell for the AULA F75 WebHID controller",
+  "license": "MIT",
+  "main": "dist/main.js",
+  "scripts": {
+    "build:web": "cd ../web && AULA_STATIC_EXPORT=1 bun run build",
+    "prepare:web": "node scripts/prepare-web.mjs",
+    "build:main": "tsc -p tsconfig.json",
+    "build": "bun run build:web && bun run prepare:web && bun run build:main",
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "smoke": "electron . --smoke-test",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.test.json",
+    "lint": "eslint .",
+    "test": "bun test",
+    "dist": "bun run build && electron-builder --linux AppImage dir",
+    "dist:dir": "bun run build && electron-builder --linux dir"
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/bun": "1.4.5",
+    "@types/node": "22.20.7",
+    "electron": "45.4.1",
+    "electron-builder": "26.18.0",
+    "eslint": "10.16.0",
+    "globals": "17.15.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0"
+  }
+}

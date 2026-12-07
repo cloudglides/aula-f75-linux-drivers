@@ -1,0 +1,31 @@
+name: release
+# Pushing a tag like v0.2.0 builds the Linux AppImage and attaches it to a
+# DRAFT GitHub release. Nothing is public until the draft is published by hand.
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  appimage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+        working-directory: web
+      - run: bun test
+        working-directory: web
+      - run: bun install --frozen-lockfile
+        working-directory: desktop
+      - run: bun test
+        working-directory: desktop
+      - run: bun run build
+        working-directory: desktop
+      - run: bunx electron-builder --linux AppImage --publish never
+        working-directory: desktop
+      - run: sha256sum *.AppImage > SHA256SUMS
+        working-directory: desktop/release
+      - run: gh release create "$GITHUB_REF_NAME" desktop/release/*.AppImage desktop/release/SHA256SUMS --draft --generate-notes --title "$GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}

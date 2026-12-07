@@ -1,5 +1,5 @@
 /**
- * AULA F87 — Wired (USB-C) Direct Mode via WebHID.
+ * AULA F75 — Wired (USB-C) Direct Mode via WebHID.
  *
  * Uses 520-byte Feature Reports (Report ID 0x06, cmd 0x08) to set
  * per-LED RGB at ~20 fps. WebHID's sendFeatureReport handles the
@@ -15,6 +15,7 @@
  */
 
 import type { LogFn } from './webhid';
+import { tryRunExclusive } from './hid-lock';
 
 export const DIRECT_REPORT_ID = 0x06;
 export const CMD_SET_LEDS = 0x08;
@@ -39,12 +40,13 @@ export function buildDirectFrame(ledColors: Map<number, [number, number, number]
   buf[6] = 0x01;
 
   for (const [idx, [r, g, b]] of ledColors) {
+    // Only the 122 documented LED slots: anything else would spill past the
+    // LED data into the rest of the frame.
+    if (!Number.isInteger(idx) || idx < 0 || idx >= DIRECT_NUM_LEDS) continue;
     const off = LED_DATA_OFFSET - 1 + idx * 3; // -1 because no report ID prefix
-    if (off + 2 < buf.length) {
-      buf[off] = r;
-      buf[off + 1] = g;
-      buf[off + 2] = b;
-    }
+    buf[off] = r;
+    buf[off + 1] = g;
+    buf[off + 2] = b;
   }
   return buf;
 }
@@ -95,23 +97,51 @@ export function isDirectModeCapable(device: HIDDevice): boolean {
 }
 
 // Static per-key previews hold only while frames keep arriving — the
-// firmware falls back to the configured effect after an idle timeout. A slow
+// firmware falls back to the configured effect after an idle timeout. A
 // heartbeat of the same frame keeps the painting on screen.
-let previewTimer: ReturnType<typeof setInterval> | null = null;
+export const PREVIEW_INTERVAL_MS = 50;
+/** Consecutive failed beats after which the heartbeat gives up. */
+export const PREVIEW_MAX_FAILURES = 10;
 
+let preview: { timer: ReturnType<typeof setInterval>; device: HIDDevice } | null = null;
+
+/**
+ * Re-send `frame` every 50 ms (the Animations panel streams at ~20 fps and
+ * holds indefinitely; a static frame needs the same sustained traffic).
+ *
+ * - A beat is skipped while another exchange holds the device lock, so the
+ *   heartbeat never lands between a config read's SET and GET.
+ * - The heartbeat stops by itself once the device is closed or after
+ *   PREVIEW_MAX_FAILURES failed sends in a row, so it cannot outlive the
+ *   connection.
+ */
 export function startPreviewKeepalive(device: HIDDevice, frame: Uint8Array) {
   stopPreviewKeepalive();
-  // The Animations panel streams at ~20 fps and holds indefinitely; a static
-  // frame needs the same sustained traffic or the firmware reverts to the
-  // configured effect.
-  previewTimer = setInterval(() => {
-    sendDirectFrame(device, frame).catch(() => {});
-  }, 50);
+  let failures = 0;
+  const timer = setInterval(() => {
+    if (!device.opened) { stopTimer(timer); return; }
+    const beat = tryRunExclusive(device, () => sendDirectFrame(device, frame));
+    if (beat === null) return; // device busy — skip this beat
+    beat.then(
+      () => { failures = 0; },
+      () => { if (++failures >= PREVIEW_MAX_FAILURES) stopTimer(timer); },
+    );
+  }, PREVIEW_INTERVAL_MS);
+  preview = { timer, device };
 }
 
-export function stopPreviewKeepalive() {
-  if (previewTimer !== null) {
-    clearInterval(previewTimer);
-    previewTimer = null;
-  }
+function stopTimer(timer: ReturnType<typeof setInterval>) {
+  clearInterval(timer);
+  if (preview?.timer === timer) preview = null;
+}
+
+/** Stop the heartbeat. With a device, only stops it if it belongs to that device. */
+export function stopPreviewKeepalive(device?: HIDDevice) {
+  if (preview === null) return;
+  if (device && preview.device !== device) return;
+  stopTimer(preview.timer);
+}
+
+export function isPreviewKeepaliveRunning(): boolean {
+  return preview !== null;
 }

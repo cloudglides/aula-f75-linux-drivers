@@ -29,7 +29,8 @@ export function slotOffset(index: number): { page: number; usage: number } {
 }
 
 function slotInRange(index: number): boolean {
-  return slotOffset(index).usage < BLOB_SIZE - 2;
+  // Slots 0..126 (docs/PROTOCOL.md). A negative index would land in the header.
+  return Number.isInteger(index) && index >= 0 && slotOffset(index).usage < BLOB_SIZE - 2;
 }
 
 export function validateBlob(blob: Uint8Array): void {

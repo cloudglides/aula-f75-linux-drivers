@@ -1,0 +1,33 @@
+# electron-builder config: `bun run dist` (AppImage + unpacked dir) or
+# `bun run dist:dir` (unpacked only). Output lands in release/.
+appId: io.github.aula-f75-linux-drivers.controller
+productName: AULA F75 Controller
+artifactName: ${name}-${version}-${arch}.${ext}
+directories:
+  output: release
+  buildResources: build-resources
+files:
+  - package.json
+  - dist/**/*
+  - renderer/**/*
+# Shipped so Help → "Linux device access" can show and save it. Never installed by the app.
+extraResources:
+  - from: ../udev/99-aula-f75.rules
+    to: udev/99-aula-f75.rules
+asar: true
+npmRebuild: false
+electronLanguages:
+  - en-US
+linux:
+  target:
+    - AppImage
+    - dir
+  category: Utility
+  icon: build-resources/icons
+  # .desktop file named after package.json desktopName so it matches Electron's app_id / WM_CLASS.
+  syncDesktopName: true
+  executableName: aula-f75-controller
+  synopsis: Unofficial configurator for the AULA F75 keyboard
+  description: >-
+    Unofficial community app, not affiliated with AULA. RGB effects, per-key
+    colors, remapping and settings, without a browser or dev server.

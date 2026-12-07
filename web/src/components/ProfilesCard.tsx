@@ -5,78 +5,72 @@ import {
     deleteProfile, listProfiles, profileFromBase64, profileToBase64,
     saveProfile, withLighting, type Profile,
 } from '@/lib/profiles';
-import { isFeatureTransport, readConfigRegion, writeConfigRegion } from '@/lib/f75';
-import type { Layer } from '@/lib/keybind';
+import { LAYER_BASE, LAYER_FN, type Layer } from '@/lib/keybind';
+import { loadRemapBlobs } from '@/lib/remap-store';
+import { wiredOnlyReason, type ConnectionKind } from '@/lib/connection';
 
-const REMAP_KEY = 'aula-f75.remap';
+const errorText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-function currentLayers(): { base: Uint8Array; fn: Uint8Array } {
-    const empty = () => new Uint8Array(520).fill(0);
-    try {
-        const raw = localStorage.getItem(REMAP_KEY);
-        if (!raw) return { base: empty(), fn: empty() };
-        const o = JSON.parse(raw) as Record<string, number[]>;
-        return { base: new Uint8Array(o['0'] ?? []), fn: new Uint8Array(o['1'] ?? []) };
-    } catch {
-        return { base: empty(), fn: empty() };
-    }
-}
-
-export function ProfilesCard({ device, log, onWriteKeybind }: {
-    device: HIDDevice | null;
-    log: (msg: string) => void;
-    onWriteKeybind: (layer: Layer, blob: Uint8Array) => Promise<void>;
+export function ProfilesCard({ connection, onWriteKeybind, onReadLighting, onWriteLighting }: {
+    connection: ConnectionKind;
+    onWriteKeybind: (layer: Layer, blob: Uint8Array) => Promise<boolean>;
+    onReadLighting: () => Promise<Uint8Array | null>;
+    onWriteLighting: (lighting: number[]) => Promise<boolean>;
 }) {
     const [profiles, setProfiles] = useState<Profile[]>(listProfiles);
     const [name, setName] = useState('');
     const [status, setStatus] = useState('');
+    const applyReason = wiredOnlyReason(connection);
 
     const refresh = () => setProfiles(listProfiles());
 
     async function capture() {
         if (!name.trim()) { setStatus('Name the profile first'); return; }
+        const remap = loadRemapBlobs();
         let profile: Profile = {
             id: `p${Date.now()}`, name: name.trim(), createdAt: Date.now(),
-            layers: currentLayers(), colors: {},
+            layers: { base: remap[LAYER_BASE], fn: remap[LAYER_FN] }, colors: {},
             effect: { num: 3, speed: null, brightness: null, colorful: true, color: null },
             sleepMinutes: 0, debounceMs: 3, raw: '',
         };
-        if (device?.opened && isFeatureTransport(device.productId)) {
-            const region = await readConfigRegion(device, log).catch(() => null);
-            if (region) profile = withLighting(profile, region);
+        let lightingNote = ' (keybinds only — connect over USB to include lighting)';
+        if (connection === 'wired') {
+            const region = await onReadLighting();
+            if (region) { profile = withLighting(profile, region); lightingNote = ' (keybinds + lighting)'; }
+            else lightingNote = ' (keybinds only — the lighting read failed)';
         }
-        saveProfile(profile);
+        try {
+            saveProfile(profile);
+        } catch (e) {
+            setStatus(`Save failed: ${errorText(e)}`);
+            return;
+        }
         refresh();
         setName('');
-        setStatus('Saved');
+        setStatus(`Saved${lightingNote}`);
     }
 
     async function apply(p: Profile) {
-        try {
-            await onWriteKeybind(0, p.layers.base);
-            await onWriteKeybind(1, p.layers.fn);
-            if (p.lighting && device?.opened && isFeatureTransport(device.productId)) {
-                await writeConfigRegion(device, Uint8Array.from(p.lighting), log);
-                log(`Restored lighting snapshot for "${p.name}"`);
-            } else {
-                log(`No lighting snapshot applied for "${p.name}"`);
-            }
-            setStatus(`Applied "${p.name}"`);
-        } catch (e) {
-            setStatus(`Error: ${e instanceof Error ? e.message : String(e)}`);
-        }
+        if (!(await onWriteKeybind(LAYER_BASE, p.layers.base))) { setStatus(`"${p.name}": Default layer was not written — nothing else applied.`); return; }
+        if (!(await onWriteKeybind(LAYER_FN, p.layers.fn))) { setStatus(`"${p.name}": FN1 layer was not written (Default layer was).`); return; }
+        if (!p.lighting) { setStatus(`Applied "${p.name}" (keybinds only — profile has no lighting snapshot)`); return; }
+        if (!(await onWriteLighting(p.lighting))) { setStatus(`"${p.name}": keybinds applied, lighting was not.`); return; }
+        setStatus(`Applied "${p.name}" (keybinds + lighting)`);
     }
 
-    function remove(id: string) { deleteProfile(id); refresh(); }
+    function remove(id: string) {
+        try { deleteProfile(id); } catch (e) { setStatus(`Delete failed: ${errorText(e)}`); }
+        refresh();
+    }
 
     async function doExport(p: Profile) {
         try { await navigator.clipboard.writeText(profileToBase64(p)); setStatus(`Exported "${p.name}" to clipboard`); }
         catch { setStatus('Clipboard unavailable'); }
     }
 
-    async function doImport(raw: string) {
+    function doImport(raw: string) {
         try { saveProfile(profileFromBase64(raw)); refresh(); setStatus('Imported'); }
-        catch (e) { setStatus(`Import failed: ${e instanceof Error ? e.message : String(e)}`); }
+        catch (e) { setStatus(`Import failed: ${errorText(e)}`); }
     }
 
     return (
@@ -96,7 +90,12 @@ export function ProfilesCard({ device, log, onWriteKeybind }: {
                     <div key={p.id} className="flex items-center justify-between border border-zinc-800 rounded-lg px-3 py-2">
                         <span className="text-sm text-zinc-300">{p.name}</span>
                         <span className="flex gap-2">
-                            <button onClick={() => apply(p)} className="text-xs px-2 py-1 rounded bg-violet-600/20 border border-violet-500/40 text-violet-300">Apply</button>
+                            <button
+                                onClick={() => apply(p)}
+                                disabled={applyReason !== null}
+                                title={applyReason ?? undefined}
+                                className="text-xs px-2 py-1 rounded bg-violet-600/20 border border-violet-500/40 text-violet-300 disabled:opacity-40 disabled:cursor-not-allowed"
+                            >Apply</button>
                             <button onClick={() => doExport(p)} className="text-xs px-2 py-1 rounded border border-zinc-700 text-zinc-400">Export</button>
                             <button onClick={() => remove(p.id)} className="text-xs px-2 py-1 rounded border border-red-500/40 text-red-400">Delete</button>
                         </span>
@@ -106,12 +105,15 @@ export function ProfilesCard({ device, log, onWriteKeybind }: {
             <div className="flex gap-2 items-center">
                 <input id="profile-import" type="file" accept=".txt,.json,text/plain,application/json" className="hidden"
                     onChange={(e) => {
-                        const f = e.target.files?.[0];
+                        const input = e.target;
+                        const f = input.files?.[0];
                         if (!f) return;
                         f.text().then(doImport).catch(() => setStatus('Read failed'));
+                        input.value = ''; // so picking the same file again still fires onChange
                     }} />
                 <label htmlFor="profile-import" className="text-xs px-3 py-1.5 rounded border border-zinc-700 text-zinc-400 cursor-pointer hover:border-zinc-500">Import…</label>
             </div>
+            {profiles.length > 0 && applyReason && <p className="text-xs text-zinc-500">Apply: {applyReason}</p>}
             <p className="text-xs text-zinc-500">{status}</p>
         </div>
     );

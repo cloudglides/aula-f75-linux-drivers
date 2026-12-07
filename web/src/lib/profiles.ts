@@ -1,3 +1,5 @@
+import { BLOB_SIZE } from "./keybind";
+
 export interface Profile {
   id: string; name: string; createdAt: number;
   layers: { base: Uint8Array; fn: Uint8Array };
@@ -25,22 +27,28 @@ function toBytes(a: unknown): Uint8Array {
   return new Uint8Array(0);
 }
 
+function parseStoredProfile(x: unknown): Profile | null {
+  if (!x || typeof x !== "object") return null;
+  const p = x as Record<string, unknown>;
+  if (typeof p.id !== "string") return null;
+  const layers = (p.layers && typeof p.layers === "object" ? p.layers : {}) as Record<string, unknown>;
+  return {
+    ...p,
+    layers: {
+      base: toBytes(layers.base),
+      fn: toBytes(layers.fn),
+    },
+  } as unknown as Profile;
+}
+
 export function listProfiles(): Profile[] {
   try {
     const raw = store().getItem(KEY);
     if (!raw) return [];
-    const arr = JSON.parse(raw) as unknown[];
-    return arr.map((x) => {
-      const p = x as Record<string, unknown>;
-      const layers = p.layers as Record<string, unknown>;
-      return {
-        ...p,
-        layers: {
-          base: toBytes(layers.base),
-          fn: toBytes(layers.fn),
-        },
-      } as unknown as Profile;
-    });
+    const arr = JSON.parse(raw) as unknown;
+    if (!Array.isArray(arr)) return [];
+    // One malformed entry must not hide every other profile.
+    return arr.map(parseStoredProfile).filter((p): p is Profile => p !== null);
   } catch {
     return [];
   }
@@ -73,7 +81,8 @@ function b64ToBytes(s: string): Uint8Array {
   return out;
 }
 function strToB64(s: string): string {
-  return btoa(String.fromCharCode(...new TextEncoder().encode(s)));
+  // No spread: String.fromCharCode(...bytes) overflows the call stack on big inputs.
+  return bytesToB64(new TextEncoder().encode(s));
 }
 function b64ToStr(s: string): string {
   return new TextDecoder().decode(b64ToBytes(s));
@@ -93,11 +102,19 @@ export function profileToBase64(p: Profile): string {
 }
 
 export function profileFromBase64(s: string): Profile {
-  const o = JSON.parse(b64ToStr(atob(s)));
+  const o = JSON.parse(b64ToStr(atob(s.trim())));
+  if (!o || typeof o !== "object" || !o.layers || typeof o.layers.base !== "string" || typeof o.layers.fn !== "string") {
+    throw new Error("not an exported profile (missing keybind layers)");
+  }
+  const base = b64ToBytes(o.layers.base);
+  const fn = b64ToBytes(o.layers.fn);
+  if (base.length !== BLOB_SIZE || fn.length !== BLOB_SIZE) {
+    throw new Error(`keybind layers must be ${BLOB_SIZE} bytes each (got ${base.length} and ${fn.length})`);
+  }
   return {
-    id: `imp-${Date.now()}`, name: o.name, createdAt: Date.now(),
+    id: `imp-${Date.now()}`, name: typeof o.name === "string" ? o.name : "Imported profile", createdAt: Date.now(),
     version: 2,
-    layers: { base: b64ToBytes(o.layers.base), fn: b64ToBytes(o.layers.fn) },
+    layers: { base, fn },
     colors: o.colors ?? {}, effect: o.effect ?? { num: 0, speed: null, brightness: null, colorful: false, color: null },
     sleepMinutes: o.sleepMinutes ?? 0, debounceMs: o.debounceMs ?? 2, raw: s,
     lighting: Array.isArray(o.lighting) ? o.lighting : undefined,

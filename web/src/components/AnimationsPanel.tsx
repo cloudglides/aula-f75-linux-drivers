@@ -2,8 +2,9 @@
 
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { ANIMATIONS, type AnimationFn } from '@/lib/animations';
-import { buildDirectFrame, sendDirectFrame, enableDirectMode, disableDirectMode, buildBlankFrame } from '@/lib/direct-mode';
+import { buildDirectFrame, sendDirectFrame, enableDirectMode, disableDirectMode, buildBlankFrame, stopPreviewKeepalive } from '@/lib/direct-mode';
 import { isWirelessDevice, sendWirelessAnimationFrame, sendWirelessIdle } from '@/lib/wireless-mode';
+import { runExclusive, tryRunExclusive } from '@/lib/hid-lock';
 
 interface AnimationsPanelProps {
   device: HIDDevice | null;
@@ -13,52 +14,61 @@ interface AnimationsPanelProps {
 export function AnimationsPanel({ device, log }: AnimationsPanelProps) {
   const [running, setRunning] = useState<string | null>(null);
   const [fps, setFps] = useState(20);
+  const [error, setError] = useState<string | null>(null);
   const rafRef = useRef<number | null>(null);
   const runningRef = useRef(false);
+  // Bumped on every start/stop so a start that is still awaiting the
+  // enable sequence can tell it was superseded.
+  const genRef = useRef(0);
   const transport = device?.opened ? (isWirelessDevice(device) ? 'wireless' : 'wired') : null;
 
-  const stop = useCallback(async () => {
+  const halt = useCallback(() => {
+    genRef.current++;
     runningRef.current = false;
     if (rafRef.current !== null) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = null;
     }
+  }, []);
+
+  const stop = useCallback(async () => {
+    halt();
     setRunning(null);
     if (device?.opened) {
       try {
-        if (isWirelessDevice(device)) {
-          await sendWirelessIdle(device);
-        } else {
-          await sendDirectFrame(device, buildBlankFrame());
-          await disableDirectMode(device, log);
-        }
+        await runExclusive(device, async () => {
+          if (isWirelessDevice(device)) {
+            await sendWirelessIdle(device);
+          } else {
+            await sendDirectFrame(device, buildBlankFrame());
+            await disableDirectMode(device, log);
+          }
+        });
       } catch { /* best effort */ }
     }
-  }, [device, log]);
+  }, [device, log, halt]);
 
-  useEffect(() => {
-    return () => {
-      runningRef.current = false;
-      if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
-    };
-  }, []);
+  useEffect(() => () => halt(), [halt]);
 
   const start = useCallback(async (name: string, fn: AnimationFn) => {
     if (!device?.opened) {
       log('Not connected!');
+      setError('Connect the keyboard (USB cable or 2.4G dongle) first.');
       return;
     }
+    setError(null);
 
     if (runningRef.current) await stop();
+    const gen = ++genRef.current;
 
     const useWireless = isWirelessDevice(device);
     log(`Starting animation: ${name} (${useWireless ? '2.4GHz wireless' : 'USB-C direct'})`);
     if (!useWireless) {
-      await enableDirectMode(device, log);
+      // A per-key preview heartbeat would keep overwriting the animation.
+      stopPreviewKeepalive(device);
+      await runExclusive(device, () => enableDirectMode(device, log));
     }
+    if (gen !== genRef.current) return; // stopped or restarted meanwhile
 
     runningRef.current = true;
     setRunning(name);
@@ -68,29 +78,33 @@ export function AnimationsPanel({ device, log }: AnimationsPanelProps) {
     let frameIndex = 0;
 
     const loop = async (now: number) => {
-      if (!runningRef.current) return;
+      if (!runningRef.current || gen !== genRef.current) return;
 
       const elapsed = now - lastFrame;
       if (elapsed >= period) {
-        const t = frameIndex / fps;
-        const colors = fn(t);
         try {
-          if (useWireless) {
-            await sendWirelessAnimationFrame(device, colors);
-          } else {
-            const frame = buildDirectFrame(colors);
-            await sendDirectFrame(device, frame);
+          const colors = fn(frameIndex / fps);
+          // Skip the frame (and retry next tick) while another exchange holds
+          // the device, instead of landing inside it.
+          const sent = tryRunExclusive(device, async () => {
+            if (useWireless) await sendWirelessAnimationFrame(device, colors);
+            else await sendDirectFrame(device, buildDirectFrame(colors));
+          });
+          if (sent) {
+            await sent;
+            frameIndex++;
+            lastFrame = performance.now();
           }
-          frameIndex++;
-          lastFrame = performance.now();
         } catch (err) {
-          log(`Animation error: ${err instanceof Error ? err.message : String(err)}`);
+          const msg = err instanceof Error ? err.message : String(err);
+          log(`Animation error: ${msg}`);
+          setError(`Animation stopped: ${msg}`);
           await stop();
           return;
         }
       }
 
-      if (runningRef.current) {
+      if (runningRef.current && gen === genRef.current) {
         rafRef.current = requestAnimationFrame(loop);
       }
     };
@@ -128,8 +142,9 @@ export function AnimationsPanel({ device, log }: AnimationsPanelProps) {
           <button
             key={key}
             onClick={() => running === key ? stop() : start(key, fn)}
+            disabled={!transport && running !== key}
             className={[
-              'px-3 py-3 rounded-lg text-sm font-medium transition-all duration-200 border',
+              'px-3 py-3 rounded-lg text-sm font-medium transition-all duration-200 border disabled:opacity-40 disabled:cursor-not-allowed',
               running === key
                 ? 'bg-violet-600/30 border-violet-500 text-violet-200 shadow-lg shadow-violet-500/10'
                 : 'bg-zinc-800/60 border-zinc-700 text-zinc-300 hover:bg-zinc-700/60 hover:border-zinc-600',
@@ -148,6 +163,8 @@ export function AnimationsPanel({ device, log }: AnimationsPanelProps) {
           Stop Animation
         </button>
       )}
+
+      {error && <p role="alert" className="text-xs text-red-400">{error}</p>}
     </div>
   );
 }
