@@ -2,4 +2,22 @@
 web/node_modules/
 web/.next/
 web/next-env.d.ts
-web/*.tsbuildinfo.worktrees/
+web/*.tsbuildinfo
+
+# local git worktrees
+.worktrees/
+
+# built lab tools
+tools/hidraw_lab
+
+# proprietary OEM installer (not redistributed; obtain from AULA)
+AULA_F75_Setup_*/
+
+# OEM driver data (proprietary, extract your own; see assets/oem/PROVENANCE.md)
+assets/oem/Dev/
+
+# desktop shell build output
+desktop/node_modules/
+desktop/dist/
+desktop/renderer/
+desktop/release/
