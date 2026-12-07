@@ -1,0 +1,50 @@
+aula-f75-linux-drivers
+Copyright (c) 2026 Lalit (cloudglides)
+
+Unless a file or the list below says otherwise, this repository is released
+under the MIT License (see LICENSE).
+
+This is an unofficial community project. It is not affiliated with, endorsed
+by, or supported by AULA. No AULA software or firmware is distributed here.
+
+Third-party material
+--------------------
+
+1. marcoslor/Aula-F87-Controller
+   https://github.com/marcoslor/Aula-F87-Controller
+   The web app in web/ started as a copy of that project's web/ directory at
+   commit de3cbef. These files still contain code from it:
+     web/src/lib/{protocol,animations,wireless-mode,direct-mode,webhid}.ts
+     web/src/hooks/useKeyboard.ts
+     web/src/components/{AnimationsPanel,EffectsPanel,PerKeyPanel,SettingsPanel,
+                         ConnectionBar,LogPanel}.tsx
+     web/src/app/{page,layout}.tsx, web/src/app/globals.css
+     web/{vercel.json,next.config.ts,tsconfig.json,package.json}
+   That repository does not carry a licence. The code from it is NOT covered
+   by this repository's MIT licence; all rights in it remain with its author.
+
+2. vndarkblue/aula-keybind
+   https://github.com/vndarkblue/aula-keybind
+   MIT License, Copyright (c) 2026 aula-keybind contributors.
+     web/tests/fixtures/factory-base.bin, factory-fn.bin: unmodified copies of
+       src/aula_keybind/templates/*.bin
+     web/src/lib/keybind.ts: TypeScript adaptation of
+       src/aula_keybind/protocol.py (blob validation and slot geometry)
+   Full licence text: LICENSES/MIT-aula-keybind.txt
+
+3. create-next-app (Next.js)
+   https://github.com/vercel/next.js
+   MIT License, Copyright (c) Vercel, Inc.
+     web/eslint.config.mjs, web/postcss.config.mjs, web/.gitignore, and the
+     starting point of web/next.config.ts, web/tsconfig.json and
+     web/src/app/layout.tsx
+
+4. veysiemrah/aula-rgb-controller
+   https://github.com/veysiemrah/aula-rgb-controller
+   GPL-3.0. Read for protocol cross-checking only; no code or text from it is
+   included in this repository.
+
+5. AULA F75 Windows driver
+   web/src/data/f75-keymap.json holds key matrix indices, key geometry and
+   default usages derived from the layout table in AULA's Windows driver, for
+   interoperability with the keyboard. AULA's files are not redistributed here.
