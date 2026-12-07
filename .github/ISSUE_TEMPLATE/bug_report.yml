@@ -1,0 +1,43 @@
+name: Bug report
+description: Something does not work with your keyboard
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing: click **Save trace** above the console in the app and attach the `.trace` file. It contains your browser info, the device state and everything the app logged, and it usually makes the difference between a quick fix and a long back-and-forth.
+  - type: dropdown
+    id: connection
+    attributes:
+      label: Connection
+      options: [USB cable, 2.4G dongle, Not sure]
+    validations:
+      required: true
+  - type: dropdown
+    id: app
+    attributes:
+      label: App
+      options: [Browser (web), Desktop (AppImage), Desktop (built from source)]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      placeholder: v0.2.0
+  - type: input
+    id: keyboard
+    attributes:
+      label: Keyboard model and USB ID
+      description: For example "AULA F75, 258a:010c". `lsusb` shows the ID.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: trace
+    attributes:
+      label: Trace file
+      description: Drag the saved `.trace` file here.

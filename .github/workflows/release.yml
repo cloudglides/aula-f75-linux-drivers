@@ -1,0 +1,56 @@
+name: release
+# Pushing a tag like v0.2.0 builds the Linux AppImage and attaches it to a
+# DRAFT GitHub release with notes generated from the commits since the last
+# tag. Nothing is public until the draft is published by hand.
+# Running it manually (workflow_dispatch) only builds and uploads the artifact.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - name: Tag must match desktop/package.json version
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "v$(jq -r .version desktop/package.json)" = "$GITHUB_REF_NAME"
+      - run: bun install --frozen-lockfile
+        working-directory: web
+      - run: bun test
+        working-directory: web
+      - run: bun install --frozen-lockfile
+        working-directory: desktop
+      - run: bun test
+        working-directory: desktop
+      - run: bun run build
+        working-directory: desktop
+      - run: bunx electron-builder --linux AppImage --publish never
+        working-directory: desktop
+      - run: sha256sum *.AppImage > SHA256SUMS
+        working-directory: desktop/release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: appimage
+          path: |
+            desktop/release/*.AppImage
+            desktop/release/SHA256SUMS
+          if-no-files-found: error
+  # Only this job can write to the repo, and it runs no third-party code.
+  draft-release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: appimage
+          path: out
+      - run: gh release create "$GITHUB_REF_NAME" out/*.AppImage out/SHA256SUMS --repo "$GITHUB_REPOSITORY" --draft --verify-tag --generate-notes --title "$GITHUB_REF_NAME"
+        env:
+          GH_TOKEN: ${{ github.token }}
